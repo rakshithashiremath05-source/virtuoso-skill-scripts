@@ -230,7 +230,7 @@ procedure(showLocalBodyCheckDialog()
 ; Add the menu to a schematic editor window
 procedure(addLocalBodyCheckMenu(args)
   let((win item menu menus)
-    win = if(args && args->window then args->window else hiGetCurrentWindow())
+    win = cond((args && listp(args)) get(args 'window) (args) args->window (t hiGetCurrentWindow()))
     when(win
       menus = hiGetBannerMenus(win)
       ; Add only if not already present
@@ -245,7 +245,7 @@ procedure(addLocalBodyCheckMenu(args)
           "Local Body Check"
           list(item)
         )
-        hiInsertBannerMenu(win menu length(hiGetBannerMenus(win)))
+        hiInsertBannerMenu(win menu max(0 length(hiGetBannerMenus(win)) - 1))
       )
     )
   )
@@ -254,5 +254,17 @@ procedure(addLocalBodyCheckMenu(args)
 ; Add menu automatically to every new schematic window
 deRegUserTriggers("schematic" nil 'addLocalBodyCheckMenu)
 
-; Also add it to the currently open window right away
-addLocalBodyCheckMenu(nil)
+; Also add it to all currently open schematic windows right away.
+; (hiGetCurrentWindow may be the CIW/log window when loading,
+;  so scan every window and add to schematic windows.)
+procedure(addLocalBodyCheckMenuToAll()
+  let((cv)
+    foreach(win hiGetWindowList()
+      cv = geGetWindowCellView(win)
+      when(cv && cv~>viewName == "schematic"
+        addLocalBodyCheckMenu(list(nil 'window win))
+      )
+    )
+  )
+)
+addLocalBodyCheckMenuToAll()
