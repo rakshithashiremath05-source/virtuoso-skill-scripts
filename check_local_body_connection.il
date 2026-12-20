@@ -17,6 +17,22 @@
 ;   Add your PDK's power/ground net names to powerGroundNets below,
 ;   and your MOSFET cell-name patterns to mosfetCellPatterns if needed.
 
+; Helper: find an instance terminal by name.
+; NOTE: dbFindInstTermByName does not exist in Virtuoso 6.1.5,
+; so search inst~>instTerms directly.
+procedure(findInstTermByName(inst termName)
+  let((found)
+    found = nil
+    foreach(it inst~>instTerms
+      when(!found && (it~>name == termName ||
+                      (it~>term && it~>term~>name == termName))
+        found = it
+      )
+    )
+    found
+  )
+)
+
 procedure(checkLocalBodyConnections()
   let((cv powerGroundNets mosfetCellPatterns bodyTermNames
        results inst masterName bodyTerm bodyNetName srcNetName drnNetName
@@ -70,7 +86,7 @@ procedure(checkLocalBodyConnections()
         bodyTerm = nil
         foreach(termName bodyTermNames
           unless(bodyTerm
-            bodyTerm = dbFindInstTermByName(inst termName)
+            bodyTerm = findInstTermByName(inst termName)
           )
         )
 
@@ -87,10 +103,10 @@ procedure(checkLocalBodyConnections()
             drnNetName = nil
 
             let((sTerm dTerm)
-              sTerm = dbFindInstTermByName(inst "S")
-              unless(sTerm sTerm = dbFindInstTermByName(inst "s"))
-              dTerm = dbFindInstTermByName(inst "D")
-              unless(dTerm dTerm = dbFindInstTermByName(inst "d"))
+              sTerm = findInstTermByName(inst "S")
+              unless(sTerm sTerm = findInstTermByName(inst "s"))
+              dTerm = findInstTermByName(inst "D")
+              unless(dTerm dTerm = findInstTermByName(inst "d"))
 
               when(sTerm && sTerm~>net
                 srcNetName = sTerm~>net~>name
