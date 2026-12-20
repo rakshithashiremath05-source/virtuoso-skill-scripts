@@ -156,3 +156,103 @@ procedure(checkLocalBodyConnections()
     reverse(results)
   )
 )
+
+; =====================================================================
+; Dialog box + menu bar ("taskbar") integration
+;
+; After loading this file:
+;   - A "Local Body Check" menu is added to the schematic editor
+;     menu bar (next to Launch / File / Edit / View / Create ...).
+;   - Click  Local Body Check -> Check Local Body Connections...
+;   - A dialog opens. Press "Run" and the results appear in the
+;     dialog box (also printed in the CIW).
+;
+; To make the menu appear automatically in every new schematic
+; window, add this line to your ~/.cdsinit :
+;   load("/path/to/check_local_body_connection.il")
+; =====================================================================
+
+; Build the report text from the results list
+procedure(localBodyReportText(results)
+  let((text)
+    text = "MOSFETs with LOCAL body connection (not power/ground)\n"
+    text = strcat(text "--------------------------------------------------\n")
+    if(results then
+      foreach(r results
+        text = strcat(text
+          sprintf(nil "%-18s cell=%-18s body net=%-16s %s\n"
+                  nth(0 r) nth(1 r) nth(2 r) nth(3 r)))
+      )
+      text = strcat(text "--------------------------------------------------\n")
+      text = strcat(text sprintf(nil "Total: %d device(s) with local body connection\n"
+                                 length(results)))
+    else
+      text = strcat(text "None found. All MOSFET bodies are on power/ground nets.\n")
+    )
+    text
+  )
+)
+
+; Run button callback: run the check, show results in the dialog
+procedure(runLocalBodyCheckCB()
+  let((results form)
+    results = checkLocalBodyConnections()
+    form = hiGetCurrentForm()
+    when(form
+      form->resultsField->value = localBodyReportText(results)
+    )
+    t
+  )
+)
+
+; Open the dialog box
+procedure(showLocalBodyCheckDialog()
+  let((resultsField)
+    resultsField = hiCreateMultiLineTextField(
+      ?name 'resultsField
+      ?prompt ""
+      ?value "Press Run to check the current schematic for MOSFETs\nwhose body is connected to a local net (not power/ground)."
+      ?editable nil
+    )
+    hiCreateAppForm(
+      ?name 'localBodyCheckForm
+      ?formTitle "Check Local Body Connections"
+      ?fields list(list(resultsField 10:10 760:320 10))
+      ?initialSize 800:420
+      ?buttonLayout '(Empty
+                      (Run "runLocalBodyCheckCB()")
+                      (Close "hiFormClose(hiGetCurrentForm())"))
+    )
+    hiDisplayForm(localBodyCheckForm)
+  )
+)
+
+; Add the menu to a schematic editor window
+procedure(addLocalBodyCheckMenu(args)
+  let((win item menu menus)
+    win = if(args && args->window then args->window else hiGetCurrentWindow())
+    when(win
+      menus = hiGetBannerMenus(win)
+      ; Add only if not already present
+      unless(member('localBodyCheckMenu menus)
+        item = hiCreateMenuItem(
+          ?name 'localBodyCheckItem
+          ?itemText "Check Local Body Connections..."
+          ?callback "showLocalBodyCheckDialog()"
+        )
+        menu = hiCreatePulldownMenu(
+          'localBodyCheckMenu
+          "Local Body Check"
+          list(item)
+        )
+        hiInsertBannerMenu(win menu length(hiGetBannerMenus(win)))
+      )
+    )
+  )
+)
+
+; Add menu automatically to every new schematic window
+deRegUserTriggers("schematic" nil 'addLocalBodyCheckMenu)
+
+; Also add it to the currently open window right away
+addLocalBodyCheckMenu(nil)
