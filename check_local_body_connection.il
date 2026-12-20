@@ -1,0 +1,142 @@
+; check_local_body_connection.il
+; Cadence Virtuoso SKILL script
+;
+; Purpose:
+;   Scan the currently open schematic and list every MOSFET whose
+;   body/bulk terminal is connected to a local net -- i.e. a net
+;   other than a power or ground net.
+;
+; Usage:
+;   1. Open the schematic in Virtuoso.
+;   2. In the CIW, load this file:
+;        load("check_local_body_connection.il")
+;   3. Run:
+;        checkLocalBodyConnections()
+;
+; Optional customisation:
+;   Add your PDK's power/ground net names to powerGroundNets below,
+;   and your MOSFET cell-name patterns to mosfetCellPatterns if needed.
+
+procedure(checkLocalBodyConnections()
+  let((cv powerGroundNets mosfetCellPatterns bodyTermNames
+       results inst masterName bodyTerm bodyNetName srcNetName drnNetName
+       isMosfet isPowerGround tiedTo)
+
+    cv = geGetEditCellView()
+    unless(cv
+      printf("ERROR: No cellview is open. Open the schematic first.\n")
+      return(nil)
+    )
+
+    ; ---- Power / ground net names (case-insensitive) -------------------
+    ; Add any extra supply names used in your design/PDK here.
+    powerGroundNets = list(
+      "vdd" "vcc" "vdda" "vddio" "vdd!" "vcc!" "vdda!" "vddio!"
+      "avdd" "dvdd" "vdd_core" "vddcore" "vdd_ana" "vddana"
+      "vss" "gnd" "vssa" "vssio" "vss!" "gnd!" "vssa!" "vssio!"
+      "agnd" "dgnd" "gnd!" "vss_core" "vsscore" "vss_ana" "vssana"
+      "vdd1v2" "vdd1v8" "vdd3v3" "vdd_1v2" "vdd_1v8" "vdd_3v3"
+      "vss1v2" "vss1v8" "vss3v3"
+    )
+
+    ; ---- MOSFET cell-name patterns (regexp, case-insensitive) ----------
+    ; Matches common PDK names: nmos, pmos, nch, pch, nfet, pfet,
+    ; mos, lvt, hvt, svt, native, etc. Edit for your PDK if needed.
+    mosfetCellPatterns = list(
+      "nmos" "pmos" "nch" "pch" "nfet" "pfet"
+      "mosfet" "^mos" "n_lvt" "p_lvt" "n_hvt" "p_hvt"
+      "n_svt" "p_svt" "n_rvt" "p_rvt" "native_n" "native_p"
+    )
+
+    ; ---- Body terminal names to look for --------------------------------
+    bodyTermNames = list("B" "b" "bulk" "BULK" "Bulk" "sub" "SUB"
+                         "body" "BODY" "Body" "nb" "pb" "BN" "BP")
+
+    results = nil
+
+    foreach(inst cv~>instances
+      masterName = lowerCase(inst~>master~>cellName)
+
+      ; Is this instance a MOSFET?
+      isMosfet = nil
+      foreach(pat mosfetCellPatterns
+        when(rexMatchp(pat masterName)
+          isMosfet = t
+        )
+      )
+
+      when(isMosfet
+        ; Find the body/bulk terminal
+        bodyTerm = nil
+        foreach(termName bodyTermNames
+          unless(bodyTerm
+            bodyTerm = dbFindInstTermByName(inst termName)
+          )
+        )
+
+        when(bodyTerm && bodyTerm~>net
+          bodyNetName = bodyTerm~>net~>name
+
+          ; Is the body net a power/ground net?
+          isPowerGround = member(lowerCase(bodyNetName) powerGroundNets)
+
+          unless(isPowerGround
+            ; Extra info: is body tied to source or drain (local tie)?
+            tiedTo = ""
+            srcNetName = nil
+            drnNetName = nil
+
+            let((sTerm dTerm)
+              sTerm = dbFindInstTermByName(inst "S")
+              unless(sTerm sTerm = dbFindInstTermByName(inst "s"))
+              dTerm = dbFindInstTermByName(inst "D")
+              unless(dTerm dTerm = dbFindInstTermByName(inst "d"))
+
+              when(sTerm && sTerm~>net
+                srcNetName = sTerm~>net~>name
+              )
+              when(dTerm && dTerm~>net
+                drnNetName = dTerm~>net~>name
+              )
+            )
+
+            cond(
+              (srcNetName && bodyNetName == srcNetName
+                tiedTo = "body tied to SOURCE")
+              (drnNetName && bodyNetName == drnNetName
+                tiedTo = "body tied to DRAIN")
+              (t
+                tiedTo = "body on separate local net")
+            )
+
+            results = cons(
+              list(inst~>name inst~>master~>cellName bodyNetName tiedTo)
+              results
+            )
+          )
+        )
+      )
+    )
+
+    ; ---- Report ----------------------------------------------------------
+    printf("\n============================================================\n")
+    printf(" MOSFETs with LOCAL body connection (not power/ground)\n")
+    printf(" Cell: %s / %s / %s\n" cv~>libName cv~>cellName cv~>viewName)
+    printf("============================================================\n")
+
+    if(results then
+      foreach(r reverse(results)
+        printf("  %-18s  cell=%-22s  body net=%-18s  %s\n"
+               nth(0 r) nth(1 r) nth(2 r) nth(3 r))
+      )
+      printf("------------------------------------------------------------\n")
+      printf(" Total: %d device(s) with local body connection\n"
+             length(results))
+    else
+      printf("  None found. All MOSFET bodies are on power/ground nets.\n")
+    )
+    printf("============================================================\n\n")
+
+    reverse(results)
+  )
+)
