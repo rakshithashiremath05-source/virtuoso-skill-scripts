@@ -10,8 +10,10 @@
 ;   1. Open the schematic in Virtuoso.
 ;   2. In the CIW, load this file:
 ;        load("check_local_body_connection.il")
-;   3. Run:
-;        checkLocalBodyConnections()
+;   3. Click "Local Body Check" in the schematic menu bar, then
+;      "Check Local Body Connections...", then press Run in the
+;      dialog. Results appear in the dialog box.
+;      (Or run checkLocalBodyConnections() in the CIW.)
 ;
 ; Optional customisation:
 ;   Add your PDK's power/ground net names to powerGroundNets below,
@@ -33,12 +35,15 @@ procedure(findInstTermByName(inst termName)
   )
 )
 
-procedure(checkLocalBodyConnections()
+procedure(checkLocalBodyConnections(@optional cvIn)
   let((cv powerGroundNets mosfetCellPatterns bodyTermNames
        results inst masterName bodyTerm bodyNetName srcNetName drnNetName
        isMosfet isPowerGround tiedTo)
 
-    cv = geGetEditCellView()
+    ; cvIn is passed by the dialog (the schematic the menu was
+    ; clicked in), so Run still checks that schematic even if
+    ; focus has moved to the dialog or another window.
+    cv = cvIn || geGetEditCellView()
     unless(cv
       printf("ERROR: No cellview is open. Open the schematic first.\n")
       return(nil)
@@ -71,7 +76,7 @@ procedure(checkLocalBodyConnections()
     results = nil
 
     foreach(inst cv~>instances
-      masterName = lowerCase(inst~>master~>cellName)
+      masterName = if(inst~>master then lowerCase(inst~>master~>cellName) else "")
 
       ; Is this instance a MOSFET?
       isMosfet = nil
@@ -193,10 +198,13 @@ procedure(localBodyReportText(results)
   )
 )
 
+; Schematic the dialog was opened from (set when the dialog opens)
+localBodyCheckCv = nil
+
 ; Run button callback: run the check, show results in the dialog
 procedure(runLocalBodyCheckCB()
   let((results form)
-    results = checkLocalBodyConnections()
+    results = checkLocalBodyConnections(localBodyCheckCv)
     form = hiGetCurrentForm()
     when(form
       form->resultsField->value = localBodyReportText(results)
@@ -208,6 +216,8 @@ procedure(runLocalBodyCheckCB()
 ; Open the dialog box
 procedure(showLocalBodyCheckDialog()
   let((resultsField)
+    ; Remember which schematic Run should check
+    localBodyCheckCv = geGetEditCellView()
     resultsField = hiCreateMultiLineTextField(
       ?name 'resultsField
       ?prompt ""
@@ -227,44 +237,88 @@ procedure(showLocalBodyCheckDialog()
   )
 )
 
-; Add the menu to a schematic editor window
-procedure(addLocalBodyCheckMenu(args)
-  let((win item menu menus)
-    win = cond((args && listp(args)) get(args 'window) (args) args->window (t hiGetCurrentWindow()))
-    when(win
-      menus = hiGetBannerMenus(win)
-      ; Add only if not already present
-      unless(member('localBodyCheckMenu menus)
-        item = hiCreateMenuItem(
+; Create the pulldown menu once and return it. Reloading this file
+; reuses the existing menu instead of creating a duplicate.
+procedure(createLocalBodyCheckMenu()
+  if(boundp('localBodyCheckMenu) && localBodyCheckMenu then
+    localBodyCheckMenu
+  else
+    hiCreatePulldownMenu(
+      'localBodyCheckMenu
+      "Local Body Check"
+      list(
+        hiCreateMenuItem(
           ?name 'localBodyCheckItem
           ?itemText "Check Local Body Connections..."
           ?callback "showLocalBodyCheckDialog()"
         )
-        menu = hiCreatePulldownMenu(
-          'localBodyCheckMenu
-          "Local Body Check"
-          list(item)
-        )
-        hiInsertBannerMenu(win menu max(0 length(hiGetBannerMenus(win)) - 1))
       )
     )
   )
 )
 
-; Add menu automatically to every new schematic window
-deRegUserTriggers("schematic" nil 'addLocalBodyCheckMenu)
+; Menu trigger for new schematic windows.
+; NOTE: the 3rd argument of deRegUserTriggers is the menu trigger.
+; It must RETURN a list of pulldown menus and let the Design
+; Editor insert them -- it must not call hiInsertBannerMenu itself.
+; (Registering an inserting procedure there is why the menu could
+; fail to appear in newly opened schematic windows.)
+procedure(localBodyCheckMenuTrigger(args)
+  list(createLocalBodyCheckMenu())
+)
 
-; Also add it to all currently open schematic windows right away.
-; (hiGetCurrentWindow may be the CIW/log window when loading,
-;  so scan every window and add to schematic windows.)
-procedure(addLocalBodyCheckMenuToAll()
-  let((cv)
-    foreach(win hiGetWindowList()
-      cv = geGetWindowCellView(win)
-      when(cv && cv~>viewName == "schematic"
-        addLocalBodyCheckMenu(list(nil 'window win))
+; Earlier version of this file registered addLocalBodyCheckMenu as
+; the menu trigger, and that registration stays in a running
+; Virtuoso session even after loading this fixed file. Redefining
+; it here makes that old registration behave correctly too,
+; instead of unregistering triggers (which would also remove
+; other tools' triggers).
+procedure(addLocalBodyCheckMenu(args)
+  list(createLocalBodyCheckMenu())
+)
+
+; Register the menu trigger once per application, so reloading
+; this file does not give a duplicate-registration warning.
+; "schematicXL" / "analogArtist-schematic" / "adexl-schematic"
+; cover schematics opened through ADE / schematic XL, where a
+; plain "schematic" registration alone does not add the menu.
+procedure(registerLocalBodyCheckMenu()
+  foreach(viewType list("schematic" "schematicXL"
+                        "analogArtist-schematic" "adexl-schematic")
+    let((appInfo registered)
+      appInfo = car(errset(deGetAppInfo(viewType) t))
+      registered = appInfo && member('localBodyCheckMenuTrigger
+                                     appInfo->userMenuTrigList)
+      unless(registered
+        errset(deRegUserTriggers(viewType nil 'localBodyCheckMenuTrigger) t)
       )
     )
+  )
+)
+registerLocalBodyCheckMenu()
+
+; Also add it to all currently open schematic windows right away.
+; (The menu trigger above only fires for windows opened after
+; loading, and hiGetCurrentWindow may be the CIW/log window when
+; loading, so scan every window and add to schematic windows.
+; Each window is wrapped in errset so one odd window, e.g. the
+; CIW, cannot stop the rest.)
+procedure(addLocalBodyCheckMenuToAll()
+  foreach(win hiGetWindowList()
+    errset(
+      let((cv menus)
+        cv = geGetWindowCellView(win)
+        when(cv && cv~>viewName == "schematic"
+          menus = hiGetBannerMenus(win)
+          unless(member('localBodyCheckMenu menus)
+            hiInsertBannerMenu(win createLocalBodyCheckMenu()
+                               max(0 length(menus) - 1))
+          )
+        )
+      )
+    t)
   )
 )
 addLocalBodyCheckMenuToAll()
+
+printf("Local Body Check loaded: look for the \"Local Body Check\" menu in the schematic menu bar (before Help).\n")
